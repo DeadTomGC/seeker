@@ -1,0 +1,16 @@
+# Dependencies for running/testing Seeker on non-Raspberry-Pi systems.
+# (picamera2 is deliberately excluded: it is Pi-only hardware support and
+# main.py already falls back to video-file input when it is missing.)
+
+# Computer vision / tracking (main.py, seeker.py, test_edge_angle.py)
+opencv-python
+
+# Array math used throughout the tracker, client, and ground station
+numpy
+
+# Ground station display (seekerServer.py)
+pygame-ce
+
+# UART link to the Pico flight controller (pico_link.py, uart_test.py);
+# optional for video-file-only runs on a PC, required for the UART smoke test
+pyserial
