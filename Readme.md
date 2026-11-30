@@ -1,18 +1,90 @@
+# Seeker
+
 License: MIT
 
-## Seeker
+Seeker is a lightweight computer-vision system that visually tracks and pursues model aircraft and drones, built to run on a Raspberry Pi 3 B+,4,5,or Zero 2 W.
 
-- It seems like tracking model aircraft, or drones, visually, especially from the ground in daylight conditions is trivially easy.   
-- Pursing the drone at speed while seeking to null the lateral velocity should be enough to "catch the snitch."  
-- So, this software aims to be a seeker of rc aircraft that is lightweight enough to run on any RPI 5.
-  - Ambitiously, I'd prefer it to run on a zero 2 w.  
+The idea: tracking an RC aircraft visually from the ground in daylight is trivially easy. Pursue it at speed while nulling lateral velocity — fly a "constant bearing" intercept — and you catch the snitch. (Blame James May for the constant-bearing comment.)
 
 <img width="303" height="302" alt="Screenshot from 2026-04-25 06-56-53" src="https://github.com/user-attachments/assets/d542cf89-7b78-41d0-897f-9a183ee08e8d" />
 <img width="303" height="302" alt="Screenshot from 2026-04-25 06-57-05" src="https://github.com/user-attachments/assets/4bf432d7-8e60-4c1d-97fe-23a75bcc39a0" />
 
+## How It Works
 
-### Everything Is Trivial
+Three pieces talk to each other:
 
-- I literally got the idea to do this fom James May's off handed comments about being on a collision course with a ship because they were on a "constant bearing" 
-- This is a smooth brained project.  
-- In the spirit of Jeremy Clarkson, Let's see how EASILY we can do cool things!
+1. **Vision node (Raspberry Pi)** — `main.py` grabs frames from the Pi Camera (or a video file), `seeker.py` detects and tracks targets and produces a steering location + velocity estimate. Steering commands go out over UART (`pico_link.py`) at ~30 Hz, and status is streamed to the ground station (`client.py`).
+2. **Flight controller (RP2040 Pico)** — `flight_controller/` contains the MicroPython firmware. The Pico is the primary controller: it reads the CRSF RC receiver and BNO055 IMU, arms from the RC switch, and *blends* pilot sticks with the RPi's seek commands. The RPi never arms anything.
+3. **Ground station (any PC)** — `seekerServer.py` displays every connected seeker's camera view in a pygame window and can send a "GO" command.
+
+The RPi <-> Pico UART link (`uart_wrapper.py`) uses simple fixed-length frames (`HELLO` / `CONTROL` / `TELEMETRY`) with CRC-16. Tracker state rides redundantly in every control frame, so missed messages self-heal.
+
+![System Diagram](System_Diagram.svg)
+
+## Repository Layout
+
+| Path | What it is |
+|------|------------|
+| `main.py` | Main vision loop on the Pi (camera or video file input) |
+| `seeker.py` | Target detection / tracking / steering logic |
+| `pico_link.py` | UART link to the Pico (control out, telemetry in) |
+| `client.py` | Streams status + preview frames to the ground station |
+| `seekerServer.py` | pygame ground station: multi-client view + GO button |
+| `flight_controller/` | MicroPython firmware for the Pico (RC RX, IMU, control blending, UART protocol) |
+| `uart_test.py` | RPi-side UART smoke test (send control, print telemetry) |
+
+
+## Installation
+
+On the Raspberry Pi (Python 3.9+):
+
+use rpi recommended method of installing: `opencv-python numpy pyserial picamera2`
+
+- No Pi Camera handy? `picamera2` is optional — without it, `main.py` falls back to playing a video file.
+- The ground station only needs `pygame` (+ `numpy`).
+- Firmware is deployed to the Pico with MicroPython; `rshell` is a convenient way to push `flight_controller/` onto it.
+
+## Usage
+
+### Vision node (on the Pi)
+
+```bash
+# Live camera mode (default)
+python main.py
+
+# Test against a video file
+python main.py --video path/to/clip.mp4
+
+# Point at a ground station other than the default in client.py
+python main.py --host 192.168.1.190
+```
+
+Useful keyboard controls while a video file is loaded:
+
+| Key | Action |
+|-----|--------|
+| `space` | pause / resume |
+| `n` | step one frame (while paused) |
+| `r` | reset the tracker (while paused) |
+
+### Ground station
+
+```bash
+python seekerServer.py
+```
+
+Open a window showing all connected seekers in a grid; click a frame to send GO. The Pi also engages pursuit from the RC switch — the Pico decides arming, not the server.
+
+### Flight controller
+
+Copy `flight_controller/` to a Pico running MicroPython. Channel mapping and axis signs are configured at the top of `flight_controller/main.py` (`CH_*`, `*_SIGN`) — flip a sign if an axis moves the wrong way.
+
+### Hardware links
+
+- UART to the Pico: `/dev/serial0` at 115200 baud (see `pico_link.py`).
+- Status server: TCP port `65432`, host configured in `client.py` (`SERVER_HOST`) or via `--host`.
+
+
+## Everything Is Trivial
+
+In the spirit of Jeremy Clarkson: let's see how EASILY we can do cool things!

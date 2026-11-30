@@ -170,8 +170,7 @@ def on_go():
 
 def draw_test_time_and_count_info(img,frame_number=0,time_ratio = 0,bg_metric=0):
     cv2.putText(img, f"Frame: {frame_number}", (10, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1)
-    cv2.putText(img, f"Time Ratio: {time_ratio:.2f}", (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1)
-    cv2.putText(img, f"Total Areas: {bg_metric}", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1)
+    cv2.putText(img, f"Total Areas: {bg_metric}", (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1)
 
 video_file = ''
 # Check for --video command line argument
@@ -349,7 +348,7 @@ while success:
         
     if USE_VIDEO_FILE:
         debug_frame = tracker.get_debug_bgr_image(image)
-        draw_test_time_and_count_info(debug_frame, count, tracker.time_ratio,bg_metric=tracker.bg_metric)
+        draw_test_time_and_count_info(debug_frame, count,bg_metric=tracker.bg_metric)
         show_input(debug_frame)
         show_debug(cv2.resize(tracker.processed_grey, (256, 256), interpolation=cv2.INTER_NEAREST))
         #if the space bar is pressed, pause the loop until the space bar is pressed again
