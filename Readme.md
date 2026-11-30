@@ -6,8 +6,10 @@ Seeker is a lightweight computer-vision system that visually tracks and pursues 
 
 The idea: tracking an RC aircraft visually from the ground in daylight is trivially easy. Pursue it at speed while nulling lateral velocity — fly a "constant bearing" intercept — and you catch the snitch. (Blame James May for the constant-bearing comment.)
 
-<img width="303" height="302" alt="Screenshot from 2026-04-25 06-56-53" src="https://github.com/user-attachments/assets/d542cf89-7b78-41d0-897f-9a183ee08e8d" />
-<img width="303" height="302" alt="Screenshot from 2026-04-25 06-57-05" src="https://github.com/user-attachments/assets/4bf432d7-8e60-4c1d-97fe-23a75bcc39a0" />
+<img width="300" height="300" alt="wing_long" src="https://github.com/user-attachments/assets/3fd262d8-623f-400a-9a74-8dc874cb48af" />
+<img width="300" height="300" alt="tiny_background" src="https://github.com/user-attachments/assets/b2eef743-aec2-4988-850b-7e79848a7e6e" />
+<img width="300" height="300" alt="drone" src="https://github.com/user-attachments/assets/fe9b7bb5-09c9-4e0a-a6c7-01a5df7712ec" />
+<img width="300" height="300" alt="cross_trees" src="https://github.com/user-attachments/assets/78712a2a-7041-49ba-8362-dc56f1635eaf" />
 
 <img width="200" height="200" alt="arial" src="https://github.com/user-attachments/assets/ce805006-b508-4534-9a51-fca1a11fe264" />
 
