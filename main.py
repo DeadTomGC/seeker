@@ -254,7 +254,7 @@ paused = True if USE_VIDEO_FILE else False
 
 #pre scroll to frame of interest, if the user has specified a start frame
 if USE_VIDEO_FILE:
-    startFrame = 2080
+    startFrame = 0
     while count < startFrame:
         success, image = vidcap.read()
         count += 1
