@@ -9,6 +9,9 @@ The idea: tracking an RC aircraft visually from the ground in daylight is trivia
 <img width="303" height="302" alt="Screenshot from 2026-04-25 06-56-53" src="https://github.com/user-attachments/assets/d542cf89-7b78-41d0-897f-9a183ee08e8d" />
 <img width="303" height="302" alt="Screenshot from 2026-04-25 06-57-05" src="https://github.com/user-attachments/assets/4bf432d7-8e60-4c1d-97fe-23a75bcc39a0" />
 
+<img width="200" height="200" alt="arial" src="https://github.com/user-attachments/assets/ce805006-b508-4534-9a51-fca1a11fe264" />
+
+
 ## How It Works
 
 Three pieces talk to each other:
