@@ -7,6 +7,7 @@ except:
 import time
 import math
 import sys
+import os
 import cv2
 from client import *
 from seeker import Seeker
@@ -160,6 +161,44 @@ def show_input(img):
 def show_debug(img):
     cv2.imshow('debug', img)
     cv2.waitKey(1)
+
+# Saved debug crops: fixed output size and the context (in debug-image px)
+# kept around the green box so its outline is inside the crop.
+DEBUG_CROP_DIR = '.images'
+DEBUG_CROP_SIZE = 300
+DEBUG_CROP_MARGIN = 20
+
+def save_debug_crop(debug_img, search_location, search_size, frame_number,
+                    out_dir=DEBUG_CROP_DIR, crop_size=DEBUG_CROP_SIZE,
+                    margin=DEBUG_CROP_MARGIN):
+    """Crop the debug image around the search area (which contains the
+    green box), resize the crop to a fixed crop_size x crop_size and save
+    it as img<frame_number>.png in out_dir, where frame_number is zero
+    padded to 4 digits (e.g. img0012.png).
+
+    search_location is the search square's centre in full-image coordinates
+    and search_size its side in full-image pixels; the debug image is at
+    half resolution, so both are scaled by 0.5 here.  The margin keeps the
+    box outlines inside the crop.  Returns True if a crop was saved."""
+    img_h, img_w = debug_img.shape[:2]
+
+    # Search square centre and half-side in debug-image (half-scale) coords.
+    cx, cy = search_location[0] / 2.0, search_location[1] / 2.0
+    half = search_size / 4.0
+
+    # Pad so the box outlines are comfortably inside, then clamp to the image.
+    left = int(max(0.0, cx - half - margin))
+    top = int(max(0.0, cy - half - margin))
+    right = int(min(float(img_w), cx + half + margin))
+    bottom = int(min(float(img_h), cy + half + margin))
+    if right - left < 2 or bottom - top < 2:
+        return False
+
+    crop = cv2.resize(debug_img[top:bottom, left:right],
+                      (crop_size, crop_size), interpolation=cv2.INTER_AREA)
+    os.makedirs(out_dir, exist_ok=True)
+    return cv2.imwrite(os.path.join(out_dir, f"img{frame_number:04d}.png"), crop)
+
 
 def on_go():
     """GO notification: from the Pico (SEEK engaged on the RC switch) or a
@@ -348,6 +387,11 @@ while success:
         
     if USE_VIDEO_FILE:
         debug_frame = tracker.get_debug_bgr_image(image)
+        # The crop is centred on the search area, which contains the green
+        # box; it is saved before the frame text overlay is drawn so it
+        # stays out of the saved image.
+        # uncomment to enable
+        #save_debug_crop(debug_frame, search_location, status['search_size'], count)
         draw_test_time_and_count_info(debug_frame, count,bg_metric=tracker.bg_metric)
         show_input(debug_frame)
         show_debug(cv2.resize(tracker.processed_grey, (256, 256), interpolation=cv2.INTER_NEAREST))

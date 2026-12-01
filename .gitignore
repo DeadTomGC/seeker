@@ -13,6 +13,7 @@ ENV/
 build/
 dist/
 *.egg-info/
+.images/
 .Python
 
 # Test / coverage artifacts
