@@ -83,24 +83,24 @@ def read_imu():
         euler = (0.0, 0.0, 0.0)
 
 
-def rpi_link_state(now_ms):
-    """Check RPi link freshness and zero its commands while stale.
+def rpi_commands(now_ms, mode_manual, submode):
+    """The single gate deciding whether the RPi steers this loop.
 
-    The tracking status and steering commands arrive redundantly in
-    every control frame, so a missed message is healed by the next one;
-    staleness only matters after the whole link is gone.  Returns True
-    while frames are fresh."""
-    global pitch_command, yaw_command, roll_command
-    global rpi_flags, tracking_command
-    rpi_link_ok = (rpi_cmd_ms is not None and
-                   time.ticks_diff(now_ms, rpi_cmd_ms) <= RPI_TIMEOUT_MS)
-    if not rpi_link_ok:  # stale/missing RPi commands, hands off the seeker
-        pitch_command = 0
-        yaw_command = 0
-        roll_command = 0
-        rpi_flags = 0
-        tracking_command = 0
-    return rpi_link_ok
+    Returns (roll, pitch, yaw, tracking).  The RPi contributes only in
+    AUTOMATIC, outside standby, with a fresh link; anything else
+    (MANUAL, standby, stale link) yields zeros and no track, so the
+    seeker never steers unless the pilot asked for it.  Raw frames
+    keep arriving from process_rpi_messages; acceptance is simply
+    recomputed every loop, which is all the "zeroing" the old code
+    did in three different places."""
+    fresh = (rpi_cmd_ms is not None and
+             time.ticks_diff(now_ms, rpi_cmd_ms) <= RPI_TIMEOUT_MS)
+    if mode_manual or submode == SUB_STANDBY or not fresh:
+        return 0.0, 0.0, 0.0, False
+    return (roll_command * SEEK_CMD_SCALE,
+            pitch_command * SEEK_CMD_SCALE,
+            yaw_command * SEEK_CMD_SCALE,
+            tracking_command == TRACKING_LOCKED)
 
 
 def read_switches():
@@ -133,15 +133,10 @@ def update_mode(mode_manual, submode, rpi_tracking, failsafe):
                  in failsafe, disarmed if the track is lost
     """
     global pi_standby, seek_active, armed
-    global pitch_command, yaw_command, roll_command, tracking_command
     if mode_manual:
         pi_standby = True
         seek_active = False
         armed = not failsafe
-        pitch_command = 0
-        yaw_command = 0
-        roll_command = 0
-        tracking_command = 0
     elif submode == SUB_STANDBY:
         pi_standby = True
         seek_active = False
@@ -166,21 +161,15 @@ def read_pilot(rc_failsafe):
             (crsf.channel_percent(CH_THROTTLE) + 100.0) / 2.0)
 
 
-def blend_commands(pilot_roll, pilot_pitch, pilot_yaw, blend_ok):
-    """Blend pilot sticks with the RPi's steering offsets, clamped.
+def blend_commands(pilot_roll, pilot_pitch, pilot_yaw,
+                   rpi_roll, rpi_pitch, rpi_yaw):
+    """Mix pilot sticks with the accepted RPi offsets, clamped to +-100.
 
-    The seeker only contributes in automatic mode with the RPi link
-    healthy and not in standby.  Steering is wanted whenever the RPi is
-    tracking.  Arming is handled by update_mode: the motor is armed
-    whenever not in failsafe, except in SEEK without a live track."""
-    global pitch_command, yaw_command, roll_command
-    if not blend_ok:
-        pitch_command = 0
-        yaw_command = 0
-        roll_command = 0
-    roll_cmd = max(-100.0, min(100.0, pilot_roll + roll_command * SEEK_CMD_SCALE))
-    pitch_cmd = max(-100.0, min(100.0, pilot_pitch + pitch_command * SEEK_CMD_SCALE))
-    yaw_cmd = max(-100.0, min(100.0, pilot_yaw + yaw_command * SEEK_CMD_SCALE))
+    Whether the RPi offsets are live or zero is decided upstream in
+    rpi_commands; this function just adds and clamps."""
+    roll_cmd = max(-100.0, min(100.0, pilot_roll + rpi_roll))
+    pitch_cmd = max(-100.0, min(100.0, pilot_pitch + rpi_pitch))
+    yaw_cmd = max(-100.0, min(100.0, pilot_yaw + rpi_yaw))
     return roll_cmd, pitch_cmd, yaw_cmd
 
 
@@ -313,12 +302,12 @@ while True:
     # One failsafe flag for every failure type: any of them fails safe.
     # The cause is still reported bit-by-bit in telemetry / debug output.
     failsafe = imu_fail or rc_failsafe
-    rpi_link_ok = rpi_link_state(now_ms)
-    rpi_tracking = rpi_link_ok and tracking_command == TRACKING_LOCKED
+    rpi_roll, rpi_pitch, rpi_yaw, rpi_tracking = rpi_commands(
+        now_ms, mode_manual, submode)
     update_mode(mode_manual, submode, rpi_tracking, failsafe)
-    blend_ok = (not mode_manual) and rpi_link_ok and not pi_standby
     roll_cmd, pitch_cmd, yaw_cmd = blend_commands(
-        pilot_roll, pilot_pitch, pilot_yaw, blend_ok)
+        pilot_roll, pilot_pitch, pilot_yaw,
+        rpi_roll, rpi_pitch, rpi_yaw)
 
     # --- act ---------------------------------------------------------------
     pyr_output = drive_outputs(roll_cmd, pitch_cmd, yaw_cmd, throttle)
