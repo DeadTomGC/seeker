@@ -30,11 +30,11 @@ The pilot's transmitter, connected over the CRSF RC link, is the single point of
 | Mode switch (2-pos) | Submode switch (3-pos) | Behaviour |
 |---|---|---|
 | MANUAL (low) | — | The Pico flies the aircraft straight from the pilot's sticks and arms the motor whenever the failsafes are clear. The RPi's tracker stays in standby, continuously resetting its tracks. |
-| AUTOMATIC (high) | standby | The motor is disarmed and the seeker's steering is locked out, so the pilot flies the surfaces while the RPi's tracker resets and waits. |
-| AUTOMATIC (high) | search | The RPi tracks the target and steers the control surfaces; the motor stays disarmed (the ESC is held at an idle pulse), so the aircraft glides while the tracker flies it. |
-| AUTOMATIC (high) | seek | While the RPi reports a live track, it steers the aircraft and the motor arms for pursuit. |
+| AUTOMATIC (high) | standby | The seeker's steering is locked out, so the pilot flies the surfaces while the RPi's tracker resets and waits. The motor is armed whenever the failsafes are clear. |
+| AUTOMATIC (high) | search | The RPi tracks the target and steers the control surfaces while the pilot keeps the throttle. The motor is armed whenever the failsafes are clear. |
+| AUTOMATIC (high) | seek | While the RPi reports a live track, it steers the aircraft for pursuit and the pilot keeps the throttle. The motor is armed whenever the failsafes are clear; losing the track disarms it and hands steering back. |
 
-The Pico holds the safety envelope: whenever the RC link drops or the IMU stops responding, it disarms the motor and ignores the pilot's sticks. In MANUAL mode this also neutralises the control surfaces; in the AUTOMATIC modes the seeker may keep steering the surfaces, but the motor stays locked out. (Whether the seeker should also be locked out on an RC failsafe is an open question — see `update_mode()` in `flight_controller/main.py`.) Flight mode and attitude telemetry are reported back to the pilot's TX over CRSF.
+In every mode the motor is armed whenever the system is not in failsafe, with one exception: in full-auto seek, losing the track disarms the motor (steering also hands back to the pilot). The Pico holds the rest of the safety envelope: whenever the RC link drops or the IMU stops responding, it disarms the motor and ignores the pilot's sticks. In MANUAL mode this also neutralises the control surfaces; in the AUTOMATIC modes the seeker may keep steering the surfaces, but the motor stays locked out. (Whether the seeker should also be locked out on an RC failsafe is an open question — see `update_mode()` in `flight_controller/main.py`.) Flight mode and attitude telemetry are reported back to the pilot's TX over CRSF.
 
 The RPi ↔ Pico UART link (`flight_controller/uart_wrapper.py`, shared by both ends) uses fixed-format frames (`HELLO` / `CONTROL` / `TELEMETRY`) with a CRC-16 checksum; corrupted frames are discarded and the parser resynchronises on the next start byte. Tracker state rides redundantly in every control frame, so missed messages self-heal — and if no control frame arrives for 500 ms, the Pico zeroes the seeker's commands.
 

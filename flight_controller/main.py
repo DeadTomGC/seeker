@@ -124,10 +124,13 @@ def update_mode(mode_manual, submode, rpi_tracking, failsafe):
     is off and connections (IMU, RC link) are good, and the RPi is told
     to stand by so it keeps resetting its tracks.
     AUTOMATIC (mode switch high), controlled by the 3-position switch:
-      standby -> RPi stands by (resets tracks), motor disarmed
-      search  -> RPi may track and steer, motor stays disarmed
-      seek    -> engaged only while a track exists: RPi steers with
-                 motor armed and the RPi 'go' function is activated
+      standby -> RPi stands by (resets tracks), motor armed unless
+                 in failsafe
+      search  -> RPi may track and steer, motor armed unless in
+                 failsafe
+      seek    -> engaged only while a track exists: RPi steers and the
+                 RPi 'go' function is activated; motor armed unless
+                 in failsafe, disarmed if the track is lost
     """
     global pi_standby, seek_active, armed
     global pitch_command, yaw_command, roll_command, tracking_command
@@ -142,11 +145,11 @@ def update_mode(mode_manual, submode, rpi_tracking, failsafe):
     elif submode == SUB_STANDBY:
         pi_standby = True
         seek_active = False
-        armed = False
+        armed = not failsafe
     elif submode == SUB_SEARCH:
         pi_standby = False
         seek_active = False
-        armed = False
+        armed = not failsafe
     else:  # SUB_SEEK: only engaged while the RPi reports a live track
         pi_standby = False
         seek_active = rpi_tracking
@@ -168,8 +171,8 @@ def blend_commands(pilot_roll, pilot_pitch, pilot_yaw, blend_ok):
 
     The seeker only contributes in automatic mode with the RPi link
     healthy and not in standby.  Steering is wanted whenever the RPi is
-    tracking, including SEARCH (surfaces only, motor stays disarmed);
-    SEEK additionally arms the motor."""
+    tracking.  Arming is handled by update_mode: the motor is armed
+    whenever not in failsafe, except in SEEK without a live track."""
     global pitch_command, yaw_command, roll_command
     if not blend_ok:
         pitch_command = 0
