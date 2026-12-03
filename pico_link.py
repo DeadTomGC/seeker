@@ -22,7 +22,7 @@ from flight_controller.uart_wrapper import (
     CTRL_FLAG_SEEK_ACTIVE,
     TRACKING_NONE, TRACKING_LOCKED,
     STATUS_IMU_FAIL, STATUS_RC_FAILSAFE, STATUS_MOTOR_ARMED, STATUS_SEEKING,
-    STATUS_PI_STANDBY, STATUS_PI_GO)
+    STATUS_PI_STANDBY, STATUS_PI_GO, STATUS_RPI_STALE)
 
 PORT = "/dev/serial0"
 BAUD = 115200
@@ -71,6 +71,7 @@ class PicoLink:
             "status": status,
             "imu_fail": bool(status & STATUS_IMU_FAIL),
             "rc_failsafe": bool(status & STATUS_RC_FAILSAFE),
+            "rpi_stale": bool(status & STATUS_RPI_STALE),
             "motor_armed": bool(status & STATUS_MOTOR_ARMED),
             "seeking": bool(status & STATUS_SEEKING),
             "pi_standby": bool(status & STATUS_PI_STANDBY),

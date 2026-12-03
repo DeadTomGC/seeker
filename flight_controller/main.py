@@ -63,9 +63,10 @@ BATTERY_REMAINING_PCT = 75
 
 
 # --- helpers ---------------------------------------------------------------
-# The main loop below reads top to bottom: read inputs (RC link, IMU, RPi
-# messages, switches, pilot sticks), decide (status, mode, blending), act
-# (servo/motor output), report (telemetry, debug).
+# The main loop below reads top to bottom: read inputs (CRSF link, IMU,
+# RPi messages, switches, pilot sticks), decide (one bitwise failsafe
+# word, mode, blending), act (servo/motor output), report (telemetry,
+# debug).
 
 def read_imu():
     """Sample the IMU.  Repeated read failures raise the failsafe."""
@@ -83,24 +84,21 @@ def read_imu():
         euler = (0.0, 0.0, 0.0)
 
 
-def rpi_commands(now_ms, mode_manual, submode):
-    """The single gate deciding whether the RPi steers this loop.
+def rpi_commands(now_ms):
+    """Latest RPi steering commands plus link freshness.
 
-    Returns (roll, pitch, yaw, tracking).  The RPi contributes only in
-    AUTOMATIC, outside standby, with a fresh link; anything else
-    (MANUAL, standby, stale link) yields zeros and no track, so the
-    seeker never steers unless the pilot asked for it.  Raw frames
-    keep arriving from process_rpi_messages; acceptance is simply
-    recomputed every loop, which is all the "zeroing" the old code
-    did in three different places."""
+    Returns (roll, pitch, yaw, tracking, fresh); no mode gating happens
+    here — the caller decides whether to accept the offsets.  Raw
+    frames keep arriving from process_rpi_messages; acceptance is
+    simply recomputed every loop, which is all the "zeroing" the old
+    code did in three different places."""
     fresh = (rpi_cmd_ms is not None and
              time.ticks_diff(now_ms, rpi_cmd_ms) <= RPI_TIMEOUT_MS)
-    if mode_manual or submode == SUB_STANDBY or not fresh:
-        return 0.0, 0.0, 0.0, False
     return (roll_command * SEEK_CMD_SCALE,
             pitch_command * SEEK_CMD_SCALE,
             yaw_command * SEEK_CMD_SCALE,
-            tracking_command == TRACKING_LOCKED)
+            tracking_command == TRACKING_LOCKED,
+            fresh)
 
 
 def read_switches():
@@ -119,10 +117,19 @@ def read_switches():
 def update_mode(mode_manual, submode, rpi_tracking, failsafe):
     """Mode state machine: sets pi_standby / seek_active / armed.
 
+    `failsafe` is the bitwise OR of every failure flag, so a function
+    handed it can pick out exactly the flags it cares about.
+
+    MANUAL keeps the motor armed through any failure short of losing
+    the RC link (the pilot is flying the surfaces directly, so an
+    IMU or RPi failure must not cut power).  Every AUTOMATIC submode
+    disarms on any failure at all: there the RPi is (or is about to
+    be) steering, so the whole chain has to be healthy to keep power
+    on.
+
     MANUAL (mode switch low): pilot sticks only, RPi input ignored
-    entirely (including a bad RPi link), motor armed whenever failsafe
-    is off and connections (IMU, RC link) are good, and the RPi is told
-    to stand by so it keeps resetting its tracks.
+    entirely (including a bad RPi link), and the RPi is told to
+    stand by so it keeps resetting its tracks.
     AUTOMATIC (mode switch high), controlled by the 3-position switch:
       standby -> RPi stands by (resets tracks), motor armed unless
                  in failsafe
@@ -133,10 +140,11 @@ def update_mode(mode_manual, submode, rpi_tracking, failsafe):
                  in failsafe, disarmed if the track is lost
     """
     global pi_standby, seek_active, armed
+    rc_failsafe = bool(failsafe & STATUS_RC_FAILSAFE)
     if mode_manual:
         pi_standby = True
         seek_active = False
-        armed = not failsafe
+        armed = not rc_failsafe
     elif submode == SUB_STANDBY:
         pi_standby = True
         seek_active = False
@@ -173,9 +181,17 @@ def blend_commands(pilot_roll, pilot_pitch, pilot_yaw,
     return roll_cmd, pitch_cmd, yaw_cmd
 
 
-def drive_outputs(roll_cmd, pitch_cmd, yaw_cmd, throttle):
-    """Run the rate PID and drive the control surface servos and ESC."""
-    pyr_output = update_pid(gyro_data, pitch_cmd, yaw_cmd, roll_cmd)
+def drive_outputs(roll_cmd, pitch_cmd, yaw_cmd, throttle, failsafe):
+    """Run the rate PID and drive the control surface servos and ESC.
+
+    `failsafe` is the bitwise OR of the failure flags; only the
+    STATUS_IMU_FAIL flag matters here.  With the IMU dead there is no
+    gyro to close the rate loop on, so the PID is skipped and the
+    commands drive mix_controls directly (open loop)."""
+    if failsafe & STATUS_IMU_FAIL:
+        pyr_output = (pitch_cmd, yaw_cmd, roll_cmd)
+    else:
+        pyr_output = update_pid(gyro_data, pitch_cmd, yaw_cmd, roll_cmd)
     servo_outputs = mix_controls(pyr_output[2], pyr_output[0], pyr_output[1])
     control_servos(servo_outputs)
     # While disarmed the ESC is held at a 1000 us idle pulse.
@@ -183,13 +199,14 @@ def drive_outputs(roll_cmd, pitch_cmd, yaw_cmd, throttle):
     return pyr_output
 
 
-def status_bits(rc_failsafe):
-    """Status byte reported to the RPi."""
-    status = 0
-    if imu_fail:
-        status |= STATUS_IMU_FAIL
-    if rc_failsafe:
-        status |= STATUS_RC_FAILSAFE
+def status_bits(failsafe):
+    """Status byte reported to the RPi.
+
+    The failure-cause bits are carried straight over from the overall
+    failsafe word, so every cause (IMU, RC, stale RPi link) is reported
+    bit-by-bit even after they have been merged into one flag."""
+    status = failsafe & (STATUS_IMU_FAIL | STATUS_RC_FAILSAFE |
+                         STATUS_RPI_STALE)
     if armed:
         status |= STATUS_MOTOR_ARMED
     if seek_active:
@@ -213,10 +230,10 @@ def flight_mode_string(mode_manual, submode, rpi_tracking):
     return "SEARCH"
 
 
-def send_telemetry(mode_str, rc_failsafe):
+def send_telemetry(mode_str, failsafe):
     """Telemetry to the RPi over the serial link and to the TX over CRSF."""
     send_msg(uart, MSG_TELEMETRY,
-             pack_telemetry(status_bits(rc_failsafe),
+             pack_telemetry(status_bits(failsafe),
                             euler[1], euler[2], euler[0],
                             gyro_data[0], gyro_data[1], gyro_data[2],
                             BATTERY_NOMINAL_V))
@@ -256,14 +273,15 @@ def process_rpi_messages(now_ms):
             send_msg(uart, MSG_HELLO, pack_hello(hello_seq))
 
 
-def debug_print(mode_str, rc_failsafe, channels, pyr_output):
+def debug_print(mode_str, failsafe, channels, pyr_output):
     """Periodic console dump for bench debugging."""
     global calibrated
     print(channels)
-    print('Mode      {}{}{} armed {}'.format(
+    print('Mode      {}{}{}{} armed {}'.format(
         mode_str,
-        ' FAILSAFE' if imu_fail else '',
-        ' RC-FAILSAFE' if rc_failsafe else '',
+        ' IMU-FAIL' if failsafe & STATUS_IMU_FAIL else '',
+        ' RC-FAILSAFE' if failsafe & STATUS_RC_FAILSAFE else '',
+        ' RPI-STALE' if failsafe & STATUS_RPI_STALE else '',
         armed))
     print('Controls  r {:5.0f}     p {:5.0f}     y {:5.0f}'.format(
         pyr_output[2], pyr_output[0], pyr_output[1]))
@@ -283,12 +301,14 @@ def debug_print(mode_str, rc_failsafe, channels, pyr_output):
 
 
 # --- main loop -------------------------------------------------------------
-# Reads first (RC link, IMU, RPi messages, switches, pilot sticks), then
-# status/mode decisions and blending, then actions (servos, ESC), then
-# telemetry and debug output.
+# Reads first (switches, CRSF link, IMU, RPi messages), then one overall
+# failsafe word, then status/mode decisions and blending, then actions
+# (servos, ESC), then telemetry and debug output.
 
 while True:
     # --- read inputs -------------------------------------------------------
+    # Every device is sampled before any decision is made, so the mode
+    # logic below always sees a complete, consistent snapshot.
     crsf.process_frames()
     channels = crsf.channels
     now_ms = time.ticks_ms()
@@ -297,24 +317,36 @@ while True:
     rc_failsafe = crsf.failsafe
     mode_manual, submode = read_switches()
     pilot_roll, pilot_pitch, pilot_yaw, throttle = read_pilot(rc_failsafe)
+    rpi_roll, rpi_pitch, rpi_yaw, rpi_tracking, fresh = rpi_commands(now_ms)
 
     # --- check status / decide ---------------------------------------------
-    # One failsafe flag for every failure type: any of them fails safe.
-    # The cause is still reported bit-by-bit in telemetry / debug output.
-    failsafe = imu_fail or rc_failsafe
-    rpi_roll, rpi_pitch, rpi_yaw, rpi_tracking = rpi_commands(
-        now_ms, mode_manual, submode)
+    # One overall failsafe word: the bitwise OR of every failure flag.
+    # Each flag keeps its own bit, so a function handed `failsafe` can
+    # test for any single cause (or the whole word) with `&`.
+    failsafe = ((STATUS_IMU_FAIL if imu_fail else 0) |
+                (STATUS_RC_FAILSAFE if rc_failsafe else 0) |
+                (STATUS_RPI_STALE if not fresh else 0))
+    # Any failure hands steering back to the pilot: no RPi blending and
+    # the mode switches are overridden.
+    if failsafe:
+        mode_manual = True
+    # The RPi steers only in AUTOMATIC, outside standby, with no failures;
+    # anything else zeroes its offsets (freshness is reported
+    # either way, so the stale bit above stays truthful).
+    if mode_manual or submode == SUB_STANDBY or not fresh:
+        rpi_roll, rpi_pitch, rpi_yaw, rpi_tracking = 0.0, 0.0, 0.0, False
     update_mode(mode_manual, submode, rpi_tracking, failsafe)
     roll_cmd, pitch_cmd, yaw_cmd = blend_commands(
         pilot_roll, pilot_pitch, pilot_yaw,
         rpi_roll, rpi_pitch, rpi_yaw)
 
     # --- act ---------------------------------------------------------------
-    pyr_output = drive_outputs(roll_cmd, pitch_cmd, yaw_cmd, throttle)
+    pyr_output = drive_outputs(roll_cmd, pitch_cmd, yaw_cmd, throttle,
+                               failsafe)
 
     # --- report ------------------------------------------------------------
     mode_str = flight_mode_string(mode_manual, submode, rpi_tracking)
-    send_telemetry(mode_str, rc_failsafe)
+    send_telemetry(mode_str, failsafe)
     count += 1
     if count % (5*CRSF_TELEM_PERIOD) == 0:
-        debug_print(mode_str, rc_failsafe, channels, pyr_output)
+        debug_print(mode_str, failsafe, channels, pyr_output)

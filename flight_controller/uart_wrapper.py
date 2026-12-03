@@ -65,6 +65,7 @@ STATUS_MOTOR_ARMED = 0x04   # motor output currently enabled
 STATUS_SEEKING = 0x08       # Pico is in SEEK: steering from RPi, motor armed
 STATUS_PI_STANDBY = 0x10    # Pico commands RPi to stand by / reset tracks
 STATUS_PI_GO = 0x20         # Pico commands RPi: go (pursuit) engaged
+STATUS_RPI_STALE = 0x40     # no fresh RPi control frame (link timed out)
 
 # --- payload layouts -----------------------------------------------------
 CONTROL_FMT = "<BBfff"  # flags u8, tracking u8, roll/pitch/yaw f32 (-100..100)
