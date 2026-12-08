@@ -251,11 +251,16 @@ class Seeker:
         (width, height) of the input frames.
     image_format : str
         'YUV420' or 'BGR'. Determines how greyscale is extracted from input frames.
+    bg_metric_threshold : float
+        Threshold compared against bg_metric each frame; lower values take the
+        blurred/tree path. Defaults to 175. Can be changed at runtime via the
+        `bg_metric_threshold` attribute.
     """
 
-    def __init__(self, frame_size=(640, 480), image_format='YUV420'):
+    def __init__(self, frame_size=(640, 480), image_format='YUV420', bg_metric_threshold=175):
         self.frame_size = frame_size
         self.image_format = image_format  # 'YUV420' or 'BGR'
+        self.bg_metric_threshold = bg_metric_threshold  # bg_metric values below this trigger the "in trees" path
 
         # --- tracking state (mirrors original script globals) ---
         self.entity_detected = False
@@ -345,10 +350,15 @@ class Seeker:
         
         #small = cv2.resize(self.resized_grey, (64, 64), interpolation=cv2.INTER_AREA)
         #bg_metric = cv2.Laplacian(self.resized_grey, cv2.CV_64F).var()
+        # TODO: the 65536.0 divisor is only correct because smaller_size=256
+        # (256*256=65536); it should be self.smaller_size**2 (i.e. the mean,
+        # resized_grey.mean()) so the metric survives a smaller_size change.
+        # Not done now: we're resource constrained and computing the mean
+        # costs more than the fixed divisor.
         bg_metric = self.resized_grey.sum()/65536.0
         self.bg_metric = bg_metric
         
-        if False and bg_metric < 175:
+        if False and bg_metric < self.bg_metric_threshold:
             #failed to find the target, are we in trees?
             tiny_op_time = time.time()*1000000
             self.extra_tiny,_ = diff_resize_image(self.resized_grey)#,64,interpolation=cv2.INTER_AREA)
@@ -366,7 +376,7 @@ class Seeker:
             #self.rel_scale = (self.rel_scale[0]/4.0, self.rel_scale[1]/4.0) #incase we resize it
             tiny_op_time_2 = time.time()*1000000
             self.tiny_time = tiny_op_time_2 - tiny_op_time
-        if bg_metric < 175:
+        if bg_metric < self.bg_metric_threshold:
             tiny_op_time = time.time()*1000000
             self.blurred = cv2.blur(self.resized_grey,(5,5))
             tiny_op_time_2 = time.time()*1000000
