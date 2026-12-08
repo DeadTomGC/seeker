@@ -2,6 +2,9 @@ from machine import Pin, PWM
 
 max_throws = 80.0
 output_scaler = 1.0
+pitch_scaler = 0.60
+yaw_scaler = 0.60
+roll_scaler = 1.8
 servo_pwms = [PWM(Pin(8)),PWM(Pin(9)),PWM(Pin(12)),PWM(Pin(13))]
 for servo_pwm in servo_pwms:
     servo_pwm.freq(50)  # Standard servo frequency
@@ -94,9 +97,9 @@ old_gyro = [0,0,0]
 integral_max = 2000
 def update_pid(gyro,pitch,yaw,roll=0.0)->list[float]:
     global integral,old_gyro,integral_max,p,i,d
-    pitch_target_dps = 1.0*pitch
-    yaw_target_dps = 1.0*yaw
-    roll_target_dps = 1.0*roll
+    pitch_target_dps = pitch_scaler*pitch
+    yaw_target_dps = yaw_scaler*yaw
+    roll_target_dps = roll_scaler*roll
     # x is pitch
     # y is yaw
     # z is roll

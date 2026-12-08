@@ -1,4 +1,5 @@
 import machine
+import math
 from machine import Pin, UART
 import time
 from bno055 import *
@@ -28,6 +29,33 @@ SUB_SEEK = 2
 RPI_TIMEOUT_MS = 500    # no RPi frames for this long -> seeker commands stale
 SEEK_CMD_SCALE = 1.0   # gain on RPi seek offsets added to pilot sticks
 CRSF_TELEM_PERIOD = 10 # send each telemetry type every N loop iterations
+
+# --- camera mount offset --------------------------------------------------
+# The camera is rolled 45 deg relative to the airframe, so its pitch and
+# yaw axes are rotated about the roll axis (roll itself is unaffected).
+# These 2x2 matrices are pre-calculated once at startup so the real-time
+# paths below only ever multiply and add -- no transcendental functions.
+CAMERA_ROLL_OFFSET_DEG = 45.0
+_COS_OFF = math.cos(math.radians(CAMERA_ROLL_OFFSET_DEG))
+_SIN_OFF = math.sin(math.radians(CAMERA_ROLL_OFFSET_DEG))
+# Airframe rates -> camera frame (rotate by -offset).
+GYRO_TO_CAMERA = (
+    (_COS_OFF,  _SIN_OFF),
+    (-_SIN_OFF, _COS_OFF),
+)
+# Camera-frame commands -> airframe (rotate by +offset).
+CMD_TO_AIRFRAME = (
+    (_COS_OFF, -_SIN_OFF),
+    (_SIN_OFF,  _COS_OFF),
+)
+
+def rotate_pitch_yaw(pitch, yaw, matrix):
+    """Rotate a (pitch, yaw) pair through a pre-calculated 2x2 matrix.
+
+    Only used on the RPi link paths, where a 45 deg camera roll offset
+    has to be undone in both directions."""
+    return (matrix[0][0] * pitch + matrix[0][1] * yaw,
+            matrix[1][0] * pitch + matrix[1][1] * yaw)
 
 crsf = radio_rx.create_csrf()
 uart = UART(1, baudrate=115200, tx=Pin(4), rx=Pin(5),timeout = 0)
@@ -231,11 +259,16 @@ def flight_mode_string(mode_manual, submode, rpi_tracking):
 
 
 def send_telemetry(mode_str, failsafe):
-    """Telemetry to the RPi over the serial link and to the TX over CRSF."""
+    """Telemetry to the RPi over the serial link and to the TX over CRSF.
+
+    Gyro rates are rotated into the camera frame before being sent to the
+    RPi so its tracking math sees the same axes the camera does."""
+    cam_pitch_dps, cam_yaw_dps = rotate_pitch_yaw(
+        gyro_data[0], gyro_data[1], GYRO_TO_CAMERA)
     send_msg(uart, MSG_TELEMETRY,
              pack_telemetry(status_bits(failsafe),
                             euler[1], euler[2], euler[0],
-                            gyro_data[0], gyro_data[1], gyro_data[2],
+                            cam_pitch_dps, cam_yaw_dps, gyro_data[2],
                             BATTERY_NOMINAL_V))
     if count % CRSF_TELEM_PERIOD == 0:
         crsf.send_attitude(euler[2], euler[1], euler[0])
@@ -262,11 +295,16 @@ def process_rpi_messages(now_ms):
             data = unpack_control(res[1])
             if data is None:
                 continue  # malformed frame: drop it, keep draining
+            # The RPi steers in the camera frame; rotate its pitch/yaw
+            # commands back into the airframe before blending.  Roll is
+            # about the offset axis and passes through unchanged.
+            air_pitch, air_yaw = rotate_pitch_yaw(
+                data[3], data[4], CMD_TO_AIRFRAME)
             rpi_flags = data[0]
             tracking_command = data[1]
             roll_command = data[2]
-            pitch_command = data[3]
-            yaw_command = data[4]
+            pitch_command = air_pitch
+            yaw_command = air_yaw
             rpi_cmd_ms = now_ms
         elif res[0] == MSG_HELLO:
             hello_seq += 1
